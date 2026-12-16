@@ -74,6 +74,14 @@
           </div>
 
           <div>
+            <label class="block text-sm font-medium text-gray-600 mb-1">KM atual do veículo</label>
+            <input type="number" id="input-km-atual" min="0" step="1" placeholder="Ex: 52000"
+              class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-sky-500 focus:outline-none" />
+            <p id="dica-km-cadastrado" class="text-xs text-gray-500 mt-1 hidden"></p>
+            <p id="aviso-km" class="text-xs text-amber-600 mt-1 hidden"></p>
+          </div>
+
+          <div>
             <label class="block text-sm font-medium text-gray-600 mb-1">Data e Hora</label>
             <input type="datetime-local" id="input-data-hora" required
               class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-sky-500 focus:outline-none" />
@@ -197,12 +205,15 @@
     let itensOrcamento = []; // itens sendo montados no formulário atual: {servico_id, descricao, preco, quantidade}
     let editandoId = null; // id do agendamento em edição, ou null se for um novo agendamento
     let agendamentosCache = []; // últimos agendamentos carregados, usados para preencher a edição
+    let veiculosCache = []; // veículos do cliente selecionado (com km cadastrado)
 
     const tituloForm = document.getElementById('titulo-form-agendamento');
     const btnCancelarEdicao = document.getElementById('btn-cancelar-edicao');
 
     const selectCliente = document.getElementById('select-cliente');
     const selectVeiculo = document.getElementById('select-veiculo');
+    const inputKmAtual = document.getElementById('input-km-atual');
+    const dicaKmCadastrado = document.getElementById('dica-km-cadastrado');
     const selectServicoItem = document.getElementById('select-servico-item');
     const inputQtdItem = document.getElementById('input-qtd-item');
     const btnAddItem = document.getElementById('btn-add-item');
@@ -253,6 +264,8 @@
     async function carregarVeiculosDoCliente(clienteId, veiculoParaSelecionar = null) {
       selectVeiculo.innerHTML = '<option value="">Carregando veículos...</option>';
       selectVeiculo.disabled = true;
+      veiculosCache = [];
+      atualizarDicaKm(null);
 
       if (!clienteId) {
         selectVeiculo.innerHTML = '<option value="">Selecione o cliente primeiro...</option>';
@@ -261,7 +274,7 @@
 
       const { data, error } = await supabase
         .from('veiculos')
-        .select('id, marca, modelo, placa')
+        .select('id, marca, modelo, placa, km')
         .eq('cliente_id', clienteId)
         .order('marca');
 
@@ -276,16 +289,87 @@
         return;
       }
 
+      veiculosCache = data;
       selectVeiculo.disabled = false;
       selectVeiculo.innerHTML = '<option value="">Selecione um veículo...</option>' +
         data.map(v => `<option value="${v.id}">${v.marca} ${v.modelo} - ${v.placa}</option>`).join('');
 
       if (veiculoParaSelecionar) {
         selectVeiculo.value = veiculoParaSelecionar;
+        atualizarDicaKm(veiculoParaSelecionar);
       }
     }
 
-    selectCliente.addEventListener('change', () => carregarVeiculosDoCliente(selectCliente.value));
+    // -----------------------------------------------------------------
+    // Mostra, abaixo do campo KM atual, o histórico de km do veículo
+    // (últimas 3 registradas em agendamentos anteriores, com a data).
+    // Se ainda não houver histórico, mostra a km do cadastro do veículo.
+    // Também guarda a km anterior para o aviso de "km menor que a anterior".
+    // -----------------------------------------------------------------
+    const avisoKmEl = document.getElementById('aviso-km');
+    let kmAnterior = null;
+    let tokenHistoricoKm = 0;
+
+    async function atualizarDicaKm(veiculoId) {
+      const token = ++tokenHistoricoKm;
+      kmAnterior = null;
+      dicaKmCadastrado.classList.add('hidden');
+      avisoKmEl.classList.add('hidden');
+      if (!veiculoId) return;
+
+      const v = veiculosCache.find(x => String(x.id) === String(veiculoId));
+
+      let consulta = supabase
+        .from('agendamentos')
+        .select('id, data_hora, km_atual')
+        .eq('veiculo_id', Number(veiculoId))
+        .not('km_atual', 'is', null)
+        .order('data_hora', { ascending: false })
+        .limit(3);
+      if (editandoId) consulta = consulta.neq('id', editandoId);
+
+      const { data, error } = await consulta;
+      if (token !== tokenHistoricoKm) return; // o usuário já trocou de veículo
+      if (error) logSupabaseError('historicoKm', error);
+
+      const historico = (!error && data) ? data : [];
+      if (historico.length) {
+        kmAnterior = Math.max(...historico.map(h => h.km_atual));
+        dicaKmCadastrado.textContent = 'KM anterior: ' + historico
+          .map(h => `${Number(h.km_atual).toLocaleString('pt-BR')} km (${formatarDataHora(h.data_hora).slice(0, 10)})`)
+          .join(' • ');
+        dicaKmCadastrado.classList.remove('hidden');
+      } else if (v && v.km != null) {
+        kmAnterior = v.km;
+        dicaKmCadastrado.textContent = `KM cadastrada no veículo: ${Number(v.km).toLocaleString('pt-BR')} km`;
+        dicaKmCadastrado.classList.remove('hidden');
+      }
+      verificarAvisoKm();
+    }
+
+    // Avisa (sem bloquear) se a km digitada for menor que a anterior
+    function verificarAvisoKm() {
+      const atual = inputKmAtual.value !== '' ? Number(inputKmAtual.value) : null;
+      if (atual != null && kmAnterior != null && atual < kmAnterior) {
+        avisoKmEl.textContent = `⚠️ Atenção: a km digitada é menor que a anterior (${Number(kmAnterior).toLocaleString('pt-BR')} km). Confira.`;
+        avisoKmEl.classList.remove('hidden');
+      } else {
+        avisoKmEl.classList.add('hidden');
+      }
+    }
+    inputKmAtual.addEventListener('input', verificarAvisoKm);
+
+    selectCliente.addEventListener('change', () => {
+      inputKmAtual.value = '';
+      carregarVeiculosDoCliente(selectCliente.value);
+    });
+
+    // Ao escolher o veículo, sugere a última km registrada (pode ser alterada)
+    selectVeiculo.addEventListener('change', () => {
+      const v = veiculosCache.find(x => String(x.id) === String(selectVeiculo.value));
+      inputKmAtual.value = v && v.km != null ? v.km : '';
+      atualizarDicaKm(selectVeiculo.value);
+    });
 
     // -----------------------------------------------------------------
     // Adiciona um item (serviço) à lista do orçamento em construção
@@ -419,6 +503,7 @@
         veiculo_id: Number(selectVeiculo.value),
         data_hora: new Date(document.getElementById('input-data-hora').value).toISOString(),
         observacoes: document.getElementById('input-observacoes').value || null,
+        km_atual: inputKmAtual.value !== '' ? Math.round(Number(inputKmAtual.value)) : null,
         desconto_percentual: Number(inputDescontoPercentual.value) || 0,
         desconto_valor: Math.min(Number(inputDescontoValor.value) || 0, subtotalAtual),
       };
@@ -469,6 +554,20 @@
           throw erroItens;
         }
 
+        // Mantém o cadastro do veículo com a km mais recente: só atualiza se a
+        // km informada for maior que a registrada (evita "voltar" a km ao
+        // editar um agendamento antigo).
+        if (payloadAgendamento.km_atual != null) {
+          const veic = veiculosCache.find(v => v.id === payloadAgendamento.veiculo_id);
+          if (veic && (veic.km == null || payloadAgendamento.km_atual > veic.km)) {
+            const { error: erroKm } = await supabase
+              .from('veiculos')
+              .update({ km: payloadAgendamento.km_atual })
+              .eq('id', veic.id);
+            if (erroKm) logSupabaseError('atualizarKmVeiculo', erroKm);
+          }
+        }
+
         msgEl.textContent = editandoId ? 'Agendamento atualizado com sucesso!' : 'Agendamento criado com sucesso!';
         msgEl.className = 'text-sm mt-3 text-green-600';
         cancelarEdicao();
@@ -507,6 +606,8 @@
 
       document.getElementById('input-data-hora').value = isoParaDatetimeLocal(ag.data_hora);
       document.getElementById('input-observacoes').value = ag.observacoes ?? '';
+      inputKmAtual.value = ag.km_atual ?? '';
+      verificarAvisoKm();
 
       itensOrcamento = (ag.agendamento_servicos || []).map(item => ({
         servico_id: item.servico_id,
@@ -534,6 +635,8 @@
       btnSalvar.textContent = 'Agendar';
       btnCancelarEdicao.classList.add('hidden');
       form.reset();
+      veiculosCache = [];
+      atualizarDicaKm(null);
       itensOrcamento = [];
       inputDescontoPercentual.value = '';
       inputDescontoValor.value = '';
@@ -553,7 +656,7 @@
       const { data, error } = await supabase
         .from('agendamentos')
         .select(`
-          id, cliente_id, veiculo_id, data_hora, status, observacoes, desconto_percentual, desconto_valor,
+          id, cliente_id, veiculo_id, data_hora, status, observacoes, km_atual, desconto_percentual, desconto_valor,
           clientes ( nome, telefone ),
           veiculos ( marca, modelo, placa ),
           agendamento_servicos ( servico_id, quantidade, preco_unitario, servicos ( descricao ) )
@@ -639,7 +742,7 @@
                 <span class="text-xs px-2 py-0.5 rounded-full border font-medium ${badge}">${ag.status}</span>
               </div>
               <p class="text-sm text-gray-500">
-                🚗 ${ag.veiculos ? `${ag.veiculos.marca} ${ag.veiculos.modelo} - ${ag.veiculos.placa}` : 'Veículo removido'}
+                🚗 ${ag.veiculos ? `${ag.veiculos.marca} ${ag.veiculos.modelo} - ${ag.veiculos.placa}` : 'Veículo removido'}${ag.km_atual != null ? ` • ${Number(ag.km_atual).toLocaleString('pt-BR')} km` : ''}
               </p>
               <p class="text-sm text-gray-500">🗓️ ${formatarDataHora(ag.data_hora)}</p>
               <div class="flex flex-wrap gap-1.5 pt-1">${itensBadges}</div>
