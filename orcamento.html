@@ -69,7 +69,7 @@
       const { data: ag, error } = await supabase
         .from('agendamentos')
         .select(`
-          id, data_hora, status, observacoes, desconto_percentual, desconto_valor,
+          id, data_hora, status, observacoes, km_atual, desconto_percentual, desconto_valor,
           clientes ( nome, telefone, cpf ),
           veiculos ( marca, modelo, placa, ano ),
           agendamento_servicos ( quantidade, preco_unitario, servicos ( descricao ) )
@@ -110,6 +110,7 @@
             <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Veículo</p>
             <p class="text-zinc-800 font-medium">${ag.veiculos ? `${escapeHtml(ag.veiculos.marca)} ${escapeHtml(ag.veiculos.modelo)}` : '-'}</p>
             ${ag.veiculos ? `<p class="text-gray-500">Placa: ${escapeHtml(ag.veiculos.placa)}${ag.veiculos.ano ? ' • ' + ag.veiculos.ano : ''}</p>` : ''}
+            ${ag.km_atual != null ? `<p class="text-gray-500">KM: ${Number(ag.km_atual).toLocaleString('pt-BR')} km</p>` : ''}
           </div>
           <div>
             <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Data / Hora</p>
