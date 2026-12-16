@@ -244,6 +244,7 @@ export function montarMensagemAgendamento(agendamento) {
 
   return `Olá, ${agendamento.clientes?.nome ?? ''}! Aqui é da Oficina Mecânica.\n\n` +
     `🚗 Veículo: ${agendamento.veiculos ? `${agendamento.veiculos.marca} ${agendamento.veiculos.modelo} - ${agendamento.veiculos.placa}` : '-'}\n` +
+    (agendamento.km_atual != null ? `🛣️ KM: ${Number(agendamento.km_atual).toLocaleString('pt-BR')} km\n` : '') +
     `🗓️ Data/Hora: ${formatarDataHora(agendamento.data_hora)}\n\n` +
     `Serviços:\n${linhasItens || '(nenhum item)'}\n\n` +
     `${linhasValores}\n` +
