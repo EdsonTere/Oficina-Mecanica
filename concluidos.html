@@ -87,7 +87,7 @@
       const { data, error } = await supabase
         .from('agendamentos')
         .select(`
-          id, data_hora, status, observacoes, data_revisao, desconto_percentual, desconto_valor,
+          id, data_hora, status, observacoes, data_revisao, km_atual, desconto_percentual, desconto_valor,
           clientes ( nome, telefone ),
           veiculos ( marca, modelo, placa ),
           agendamento_servicos ( quantidade, preco_unitario, servicos ( descricao ) )
@@ -187,7 +187,7 @@
                 <span class="text-xs px-2 py-0.5 rounded-full border font-medium bg-green-100 text-green-800 border-green-300">Concluído</span>
               </div>
               <p class="text-sm text-gray-500">
-                🚗 ${ag.veiculos ? `${ag.veiculos.marca} ${ag.veiculos.modelo} - ${ag.veiculos.placa}` : 'Veículo removido'}
+                🚗 ${ag.veiculos ? `${ag.veiculos.marca} ${ag.veiculos.modelo} - ${ag.veiculos.placa}` : 'Veículo removido'}${ag.km_atual != null ? ` • ${Number(ag.km_atual).toLocaleString('pt-BR')} km` : ''}
               </p>
               <p class="text-sm text-gray-500">🗓️ ${formatarDataHora(ag.data_hora)}</p>
               <div class="flex flex-wrap gap-1.5 pt-1">${itensBadges}</div>
