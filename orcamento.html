@@ -5,11 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Orçamento | Oficina Mecânica</title>
 <script src="https://cdn.tailwindcss.com"></script>
+<!-- Gera o PDF do orçamento direto no navegador -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <style>
+  /* Faz as cores de fundo (ex.: faixa escura do topo) saírem na impressão */
+  #folha, #folha * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   @media print {
+    @page { margin: 10mm; }
     .no-print { display: none !important; }
-    body { background: white !important; }
-    #folha { box-shadow: none !important; border: none !important; }
+    body { background: white !important; padding: 0 !important; }
+    #folha { box-shadow: none !important; border: none !important; border-radius: 0 !important; }
   }
 </style>
 </head>
@@ -20,20 +28,24 @@
     <!-- BARRA DE AÇÕES (não aparece na impressão) -->
     <div class="no-print flex flex-wrap gap-2 justify-between items-center">
       <a href="index.html" class="text-sm text-sky-600 hover:underline">← Voltar ao Painel</a>
-      <div class="flex gap-2 items-center">
+      <div class="flex flex-wrap gap-2 items-center">
         <button id="btn-whatsapp" class="bg-green-600 hover:bg-green-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:bg-gray-300">
           📲 Enviar por WhatsApp
+        </button>
+        <button id="btn-pdf" class="bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition disabled:bg-gray-300">
+          📄 Baixar PDF
         </button>
         <button id="btn-imprimir" class="bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
           🖨️ Imprimir
         </button>
       </div>
     </div>
+    <p id="msg-envio" class="no-print text-sm text-gray-600 hidden"></p>
 
     <!-- FOLHA DO ORÇAMENTO -->
-    <div id="folha" class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 md:p-8 space-y-6">
+    <div id="folha" class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
       <div id="conteudo-orcamento">
-        <p class="text-gray-400 text-sm">Carregando orçamento...</p>
+        <p class="text-gray-400 text-sm p-6 md:p-8">Carregando orçamento...</p>
       </div>
     </div>
 
@@ -44,9 +56,12 @@
 
     const params = new URLSearchParams(window.location.search);
     const agendamentoId = params.get('id');
+    const folhaEl = document.getElementById('folha');
     const conteudoEl = document.getElementById('conteudo-orcamento');
     const btnWhatsApp = document.getElementById('btn-whatsapp');
+    const btnPdf = document.getElementById('btn-pdf');
     const btnImprimir = document.getElementById('btn-imprimir');
+    const msgEnvioEl = document.getElementById('msg-envio');
 
     const STATUS_STYLE = {
       'Pendente': 'bg-yellow-100 text-yellow-800 border-yellow-300',
@@ -55,14 +70,65 @@
       'Cancelado': 'bg-red-100 text-red-800 border-red-300',
     };
 
+    // Botões só ficam ativos depois que o orçamento carregar
+    btnWhatsApp.disabled = true;
+    btnPdf.disabled = true;
+
     btnImprimir.addEventListener('click', () => window.print());
+
+    function mostrarMensagem(texto, erro = false) {
+      msgEnvioEl.textContent = texto;
+      msgEnvioEl.className = 'no-print text-sm ' + (erro ? 'text-red-600' : 'text-gray-600');
+    }
+
+    // -----------------------------------------------------------------
+    // Gera o PDF (Blob) a partir da folha do orçamento exibida na tela
+    // -----------------------------------------------------------------
+    async function gerarPdfBlob(nomeArquivo) {
+      if (typeof html2pdf === 'undefined') {
+        throw new Error('Biblioteca de PDF não carregou. Verifique a internet e recarregue a página.');
+      }
+      const opcoes = {
+        margin: [8, 8, 8, 8],
+        filename: nomeArquivo,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak: { mode: ['avoid-all', 'css'] },
+      };
+      return await html2pdf().set(opcoes).from(folhaEl).outputPdf('blob');
+    }
+
+    function baixarBlob(blob, nomeArquivo) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = nomeArquivo;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
+    // Verdadeiro quando o aparelho consegue compartilhar arquivos (celulares)
+    function podeCompartilharArquivos() {
+      try {
+        if (!navigator.canShare || !navigator.share) return false;
+        const teste = new File(['x'], 'teste.pdf', { type: 'application/pdf' });
+        return navigator.canShare({ files: [teste] });
+      } catch (_) {
+        return false;
+      }
+    }
 
     async function carregarOrcamento() {
       const user = await requireAuth();
       if (!user) return; // redirecionado para login.html
 
+      const nomeOficina = user.nomeOficina?.trim() || 'Oficina Mecânica';
+
       if (!agendamentoId) {
-        conteudoEl.innerHTML = '<p class="text-red-500 text-sm">Nenhum agendamento informado na URL.</p>';
+        conteudoEl.innerHTML = '<p class="text-red-500 text-sm p-6 md:p-8">Nenhum agendamento informado na URL.</p>';
         return;
       }
 
@@ -79,7 +145,7 @@
 
       if (error || !ag) {
         logSupabaseError('carregarOrcamento', error);
-        conteudoEl.innerHTML = '<p class="text-red-500 text-sm">Não foi possível carregar este orçamento.</p>';
+        conteudoEl.innerHTML = '<p class="text-red-500 text-sm p-6 md:p-8">Não foi possível carregar este orçamento.</p>';
         return;
       }
 
@@ -90,89 +156,163 @@
       const totalFinal = calcularTotalFinal(itens, descontoValor);
       const badge = STATUS_STYLE[ag.status] || STATUS_STYLE['Pendente'];
 
+      // Título da aba / nome sugerido ao salvar como PDF pela impressão
+      const nomeClienteArquivo = (ag.clientes?.nome ?? 'cliente')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const nomeArquivoPdf = `Orcamento-${ag.id}-${nomeClienteArquivo}.pdf`;
+      document.title = `Orçamento ${ag.id} - ${nomeOficina}`;
+
       conteudoEl.innerHTML = `
-        <div class="flex items-start justify-between border-b border-gray-200 pb-4">
-          <div>
-            <h1 class="text-xl font-bold text-zinc-800">🔧 Oficina Mecânica</h1>
-            <p class="text-sm text-gray-500">Orçamento Nº ${ag.id}</p>
-          </div>
-          <span class="text-xs px-2 py-1 rounded-full border font-medium ${badge}">${ag.status}</span>
+        <!-- Faixa do topo com o nome da oficina (igual ao cabeçalho do sistema) -->
+        <div class="bg-slate-900 text-white px-6 md:px-8 py-4 flex items-center gap-3">
+          <span class="text-3xl">🔧</span>
+          <span class="font-bold text-xl md:text-2xl">${escapeHtml(nomeOficina)}</span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 py-4 text-sm">
-          <div>
-            <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Cliente</p>
-            <p class="text-zinc-800 font-medium">${escapeHtml(ag.clientes?.nome ?? '-')}</p>
-            ${ag.clientes?.telefone ? `<p class="text-gray-500">${escapeHtml(ag.clientes.telefone)}</p>` : ''}
-            ${ag.clientes?.cpf ? `<p class="text-gray-500">CPF: ${escapeHtml(ag.clientes.cpf)}</p>` : ''}
-          </div>
-          <div>
-            <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Veículo</p>
-            <p class="text-zinc-800 font-medium">${ag.veiculos ? `${escapeHtml(ag.veiculos.marca)} ${escapeHtml(ag.veiculos.modelo)}` : '-'}</p>
-            ${ag.veiculos ? `<p class="text-gray-500">Placa: ${escapeHtml(ag.veiculos.placa)}${ag.veiculos.ano ? ' • ' + ag.veiculos.ano : ''}</p>` : ''}
-            ${ag.km_atual != null ? `<p class="text-gray-500">KM: ${Number(ag.km_atual).toLocaleString('pt-BR')} km</p>` : ''}
-          </div>
-          <div>
-            <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Data / Hora</p>
-            <p class="text-zinc-800">${formatarDataHora(ag.data_hora)}</p>
-          </div>
-        </div>
-
-        <div>
-          <p class="text-gray-400 uppercase text-xs font-semibold mb-2">Serviços</p>
-          <table class="w-full text-sm border border-gray-200 rounded-lg overflow-hidden">
-            <thead class="bg-slate-900 text-white">
-              <tr>
-                <th class="text-left px-3 py-2 font-medium">Descrição</th>
-                <th class="text-center px-3 py-2 font-medium w-16">Qtd.</th>
-                <th class="text-right px-3 py-2 font-medium w-28">Unit.</th>
-                <th class="text-right px-3 py-2 font-medium w-28">Subtotal</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              ${itens.map(item => `
-                <tr>
-                  <td class="px-3 py-2 text-zinc-700">${escapeHtml(item.servicos?.descricao ?? 'Serviço')}</td>
-                  <td class="px-3 py-2 text-center text-zinc-700">${item.quantidade}</td>
-                  <td class="px-3 py-2 text-right text-zinc-700">${formatarMoeda(item.preco_unitario)}</td>
-                  <td class="px-3 py-2 text-right text-zinc-800 font-medium">${formatarMoeda(item.preco_unitario * item.quantidade)}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-
-        <div class="pt-2 border-t border-gray-200 space-y-1">
-          ${temDesconto ? `
-            <div class="flex justify-end gap-3 text-sm text-gray-500">
-              <span>Subtotal:</span><span>${formatarMoeda(subtotal)}</span>
+        <div class="p-6 md:p-8 space-y-6">
+          <div class="flex items-start justify-between border-b border-gray-200 pb-4">
+            <div>
+              <h1 class="text-lg font-bold text-zinc-800">Orçamento Nº ${ag.id}</h1>
+              <p class="text-sm text-gray-500">${formatarDataHora(ag.data_hora)}</p>
             </div>
-            <div class="flex justify-end gap-3 text-sm text-red-500">
-              <span>Desconto${ag.desconto_percentual ? ` (${Number(ag.desconto_percentual).toFixed(1)}%)` : ''}:</span><span>-${formatarMoeda(descontoValor)}</span>
+            <span class="text-xs px-2 py-1 rounded-full border font-medium ${badge}">${ag.status}</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div>
+              <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Cliente</p>
+              <p class="text-zinc-800 font-medium">${escapeHtml(ag.clientes?.nome ?? '-')}</p>
+              ${ag.clientes?.telefone ? `<p class="text-gray-500">${escapeHtml(ag.clientes.telefone)}</p>` : ''}
+              ${ag.clientes?.cpf ? `<p class="text-gray-500">CPF: ${escapeHtml(ag.clientes.cpf)}</p>` : ''}
+            </div>
+            <div>
+              <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Veículo</p>
+              <p class="text-zinc-800 font-medium">${ag.veiculos ? `${escapeHtml(ag.veiculos.marca)} ${escapeHtml(ag.veiculos.modelo)}` : '-'}</p>
+              ${ag.veiculos ? `<p class="text-gray-500">Placa: ${escapeHtml(ag.veiculos.placa)}${ag.veiculos.ano ? ' • ' + ag.veiculos.ano : ''}</p>` : ''}
+              ${ag.km_atual != null ? `<p class="text-gray-500">KM: ${Number(ag.km_atual).toLocaleString('pt-BR')} km</p>` : ''}
+            </div>
+          </div>
+
+          <div>
+            <p class="text-gray-400 uppercase text-xs font-semibold mb-2">Serviços</p>
+            <table class="w-full text-sm border border-gray-200 rounded-lg overflow-hidden">
+              <thead class="bg-slate-900 text-white">
+                <tr>
+                  <th class="text-left px-3 py-2 font-medium">Descrição</th>
+                  <th class="text-center px-3 py-2 font-medium w-16">Qtd.</th>
+                  <th class="text-right px-3 py-2 font-medium w-28">Unit.</th>
+                  <th class="text-right px-3 py-2 font-medium w-28">Subtotal</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                ${itens.map(item => `
+                  <tr>
+                    <td class="px-3 py-2 text-zinc-700">${escapeHtml(item.servicos?.descricao ?? 'Serviço')}</td>
+                    <td class="px-3 py-2 text-center text-zinc-700">${item.quantidade}</td>
+                    <td class="px-3 py-2 text-right text-zinc-700">${formatarMoeda(item.preco_unitario)}</td>
+                    <td class="px-3 py-2 text-right text-zinc-800 font-medium">${formatarMoeda(item.preco_unitario * item.quantidade)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pt-2 border-t border-gray-200 space-y-1">
+            ${temDesconto ? `
+              <div class="flex justify-end gap-3 text-sm text-gray-500">
+                <span>Subtotal:</span><span>${formatarMoeda(subtotal)}</span>
+              </div>
+              <div class="flex justify-end gap-3 text-sm text-red-500">
+                <span>Desconto${ag.desconto_percentual ? ` (${Number(ag.desconto_percentual).toFixed(1)}%)` : ''}:</span><span>-${formatarMoeda(descontoValor)}</span>
+              </div>
+            ` : ''}
+            <div class="flex justify-end">
+              <p class="text-lg font-bold text-zinc-800">${temDesconto ? 'Total a pagar' : 'Total'}: <span class="text-sky-600">${formatarMoeda(totalFinal)}</span></p>
+            </div>
+          </div>
+
+          ${ag.observacoes ? `
+            <div>
+              <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Observações</p>
+              <p class="text-sm text-zinc-600 italic">${escapeHtml(ag.observacoes)}</p>
             </div>
           ` : ''}
-          <div class="flex justify-end">
-            <p class="text-lg font-bold text-zinc-800">${temDesconto ? 'Total a pagar' : 'Total'}: <span class="text-sky-600">${formatarMoeda(totalFinal)}</span></p>
-          </div>
+
+          <p class="text-xs text-gray-400 pt-4 border-t border-gray-100">Documento gerado em ${new Date().toLocaleString('pt-BR')}</p>
         </div>
-
-        ${ag.observacoes ? `
-          <div>
-            <p class="text-gray-400 uppercase text-xs font-semibold mb-1">Observações</p>
-            <p class="text-sm text-zinc-600 italic">${escapeHtml(ag.observacoes)}</p>
-          </div>
-        ` : ''}
-
-        <p class="text-xs text-gray-400 pt-4 border-t border-gray-100">Documento gerado em ${new Date().toLocaleString('pt-BR')}</p>
       `;
 
-      const link = gerarLinkWhatsApp(ag.clientes?.telefone, montarMensagemAgendamento(ag));
-      if (link) {
-        btnWhatsApp.addEventListener('click', () => window.open(link, '_blank'));
-      } else {
+      // -----------------------------------------------------------------
+      // Botão "Baixar PDF"
+      // -----------------------------------------------------------------
+      btnPdf.disabled = false;
+      btnPdf.addEventListener('click', async () => {
+        const textoOriginal = btnPdf.textContent;
+        btnPdf.disabled = true;
+        btnPdf.textContent = '⏳ Gerando PDF...';
+        mostrarMensagem('');
+        try {
+          const blob = await gerarPdfBlob(nomeArquivoPdf);
+          baixarBlob(blob, nomeArquivoPdf);
+          mostrarMensagem('PDF gerado! Confira a pasta de downloads.');
+        } catch (err) {
+          logSupabaseError('gerarPdf', err);
+          mostrarMensagem(err.message || 'Erro ao gerar o PDF.', true);
+        } finally {
+          btnPdf.disabled = false;
+          btnPdf.textContent = textoOriginal;
+        }
+      });
+
+      // -----------------------------------------------------------------
+      // Botão "Enviar por WhatsApp" (com o PDF)
+      //  - Celular: abre o menu de compartilhar com o PDF anexado (escolha o WhatsApp).
+      //  - Computador: baixa o PDF e abre a conversa do cliente no WhatsApp
+      //    (o WhatsApp não aceita anexo automático por link; basta anexar o PDF).
+      // -----------------------------------------------------------------
+      btnWhatsApp.disabled = false;
+      btnWhatsApp.addEventListener('click', async () => {
+        const mensagem = montarMensagemAgendamento(ag);
+        const link = gerarLinkWhatsApp(ag.clientes?.telefone, mensagem);
+        const compartilha = podeCompartilharArquivos();
+        // Abre a janela já no clique (evita bloqueio de pop-up depois de gerar o PDF)
+        const janela = (!compartilha && link) ? window.open('', '_blank') : null;
+
+        const textoOriginal = btnWhatsApp.textContent;
         btnWhatsApp.disabled = true;
-        btnWhatsApp.title = 'Cliente sem telefone cadastrado';
-      }
+        btnWhatsApp.textContent = '⏳ Gerando PDF...';
+        mostrarMensagem('');
+
+        try {
+          const blob = await gerarPdfBlob(nomeArquivoPdf);
+
+          if (compartilha) {
+            const arquivo = new File([blob], nomeArquivoPdf, { type: 'application/pdf' });
+            await navigator.share({
+              files: [arquivo],
+              title: `Orçamento Nº ${ag.id} - ${nomeOficina}`,
+              text: mensagem,
+            });
+          } else {
+            baixarBlob(blob, nomeArquivoPdf);
+            if (janela) janela.location.href = link;
+            mostrarMensagem(link
+              ? 'PDF baixado! Na conversa do WhatsApp que abriu, clique no clipe 📎, escolha "Documento" e anexe o arquivo ' + nomeArquivoPdf + '.'
+              : 'PDF baixado! O cliente não tem telefone cadastrado, então anexe o arquivo ' + nomeArquivoPdf + ' manualmente no WhatsApp.');
+          }
+        } catch (err) {
+          if (janela) janela.close();
+          // "AbortError" = a pessoa fechou o menu de compartilhar; não é erro
+          if (err?.name !== 'AbortError') {
+            logSupabaseError('enviarWhatsAppPdf', err);
+            mostrarMensagem(err.message || 'Erro ao gerar o PDF para envio.', true);
+          }
+        } finally {
+          btnWhatsApp.disabled = false;
+          btnWhatsApp.textContent = textoOriginal;
+        }
+      });
     }
 
     function escapeHtml(str) {
